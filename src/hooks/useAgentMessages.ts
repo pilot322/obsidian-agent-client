@@ -23,6 +23,7 @@ import type { ISettingsAccess } from "../services/settings-service";
 import type { ErrorInfo } from "../types/errors";
 import type { IMentionService } from "../utils/mention-parser";
 import { preparePrompt, sendPreparedPrompt } from "../services/message-sender";
+import { openCodeSkills } from "../services/opencode-skills";
 import { extractErrorMessage } from "../utils/error-utils";
 import { Platform } from "obsidian";
 import {
@@ -306,6 +307,10 @@ export function useAgentMessages(
 			const prepared = await preparePrompt(
 				{
 					message: content,
+					skills: openCodeSkills(
+						session.agentInfo,
+						session.availableCommands,
+					),
 					images: options.images,
 					resourceLinks: options.resourceLinks,
 					activeNote: options.activeNote,
@@ -439,6 +444,8 @@ export function useAgentMessages(
 			session.sessionId,
 			session.authMethods,
 			session.promptCapabilities,
+			session.agentInfo,
+			session.availableCommands,
 			shouldConvertToWsl,
 			addMessage,
 			setErrorInfo,

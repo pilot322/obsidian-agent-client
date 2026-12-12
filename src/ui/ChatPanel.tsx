@@ -299,7 +299,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 
 	const suggestions = useSuggestions(
 		vaultService,
-		plugin,
+		session.agentInfo,
 		session.availableCommands || EMPTY_COMMANDS,
 		settings.autoMentionActiveNote,
 		pinnedActiveNote,

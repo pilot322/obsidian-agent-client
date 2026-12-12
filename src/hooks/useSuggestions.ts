@@ -5,16 +5,18 @@ import {
 	replaceMention,
 	type MentionContext,
 } from "../utils/mention-parser";
-import type { SlashCommand } from "../types/session";
-import type AgentClientPlugin from "../plugin";
+import type { AgentInfo, SlashCommand } from "../types/session";
+import { matchingSkills, openCodeSkills } from "../services/opencode-skills";
 
 // ============================================================================
 // Types
 // ============================================================================
 
+export type MentionSuggestion = NoteMetadata | SlashCommand;
+
 export interface MentionsState {
-	/** Note suggestions matching the current mention query */
-	suggestions: NoteMetadata[];
+	suggestions: MentionSuggestion[];
+	hasSkills: boolean;
 	/** Currently selected index in the dropdown */
 	selectedIndex: number;
 	/** Whether the dropdown is open */
@@ -24,8 +26,10 @@ export interface MentionsState {
 
 	/** Update mention suggestions based on current input */
 	updateSuggestions: (input: string, cursorPosition: number) => Promise<void>;
-	/** Select a note from the dropdown. Returns updated input text */
-	selectSuggestion: (input: string, suggestion: NoteMetadata) => string;
+	selectSuggestion: (
+		input: string,
+		suggestion: MentionSuggestion,
+	) => ReturnType<typeof replaceMention>;
 	/** Navigate the dropdown selection */
 	navigate: (direction: "up" | "down") => void;
 	/** Close the dropdown */
@@ -83,12 +87,12 @@ export interface UseSuggestionsReturn {
  * - Auto-mention toggle coordination (slash commands disable auto-mention)
  *
  * @param vaultAccess - Vault access for note searching
- * @param plugin - Plugin instance for settings and configuration
+ * @param agentInfo - Identity reported by the connected agent
  * @param availableCommands - Available slash commands from the agent session
  */
 export function useSuggestions(
 	vaultAccess: IVaultAccess,
-	plugin: AgentClientPlugin,
+	agentInfo: AgentInfo | undefined,
 	availableCommands: SlashCommand[],
 	autoMentionDefault: boolean,
 	pinnedActiveNote?: NoteMetadata | null,
@@ -97,8 +101,12 @@ export function useSuggestions(
 	// Mention State
 	// ============================================================
 
+	const skills = useMemo(
+		() => openCodeSkills(agentInfo, availableCommands),
+		[agentInfo, availableCommands],
+	);
 	const [mentionSuggestions, setMentionSuggestions] = useState<
-		NoteMetadata[]
+		MentionSuggestion[]
 	>([]);
 	const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0);
 	const [mentionContext, setMentionContext] = useState<MentionContext | null>(
@@ -107,9 +115,8 @@ export function useSuggestions(
 	const [activeNote, setActiveNote] = useState<NoteMetadata | null>(
 		pinnedActiveNote ?? null,
 	);
-	const [isAutoMentionDisabled, setIsAutoMentionDisabled] = useState(
-		!autoMentionDefault,
-	);
+	const [isAutoMentionDisabled, setIsAutoMentionDisabled] =
+		useState(!autoMentionDefault);
 
 	// Sync toggle when the setting changes at runtime (e.g. from plugin settings)
 	useEffect(() => {
@@ -158,30 +165,41 @@ export function useSuggestions(
 			}
 
 			const results = await vaultAccess.searchNotes(ctx.query);
-			setMentionSuggestions(results);
+			const matches = matchingSkills(input, ctx, skills);
+			// Keep recent notes first for a bare @, and show both kinds early.
+			const [first, second] = ctx.query
+				? [matches, results]
+				: [results, matches];
+			setMentionSuggestions([
+				...first.slice(0, 3),
+				...second.slice(0, 3),
+				...first.slice(3),
+				...second.slice(3),
+			]);
 			setMentionSelectedIndex(0);
 			setMentionContext(ctx);
 		},
-		[vaultAccess, plugin],
+		[vaultAccess, skills],
 	);
 
 	const mentionSelectSuggestion = useCallback(
-		(input: string, suggestion: NoteMetadata): string => {
+		(input: string, suggestion: MentionSuggestion) => {
 			if (!mentionContext) {
-				return input;
+				return { newText: input, newCursorPos: input.length };
 			}
 
-			const { newText } = replaceMention(
+			const replacement = replaceMention(
 				input,
 				mentionContext,
 				suggestion.name,
+				"path" in suggestion ? "note" : "skill",
 			);
 
 			setMentionSuggestions([]);
 			setMentionSelectedIndex(0);
 			setMentionContext(null);
 
-			return newText;
+			return replacement;
 		},
 		[mentionContext],
 	);
@@ -294,6 +312,7 @@ export function useSuggestions(
 	const mentions = useMemo(
 		() => ({
 			suggestions: mentionSuggestions,
+			hasSkills: skills.length > 0,
 			selectedIndex: mentionSelectedIndex,
 			isOpen: mentionIsOpen,
 			context: mentionContext,
@@ -308,6 +327,7 @@ export function useSuggestions(
 		}),
 		[
 			mentionSuggestions,
+			skills.length,
 			mentionSelectedIndex,
 			mentionIsOpen,
 			mentionContext,

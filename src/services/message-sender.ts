@@ -25,7 +25,8 @@ import {
 	toAcpError,
 	isEmptyResponseError,
 } from "../utils/error-utils";
-import type { AuthenticationMethod } from "../types/session";
+import type { AuthenticationMethod, SlashCommand } from "../types/session";
+import { skillPrefix } from "./opencode-skills";
 import type {
 	PromptContent,
 	ImagePromptContent,
@@ -53,6 +54,9 @@ import { formatLinkedNotesBlock } from "../utils/wikilink-formatter";
 export interface PreparePromptInput {
 	/** User's message text (may contain @mentions) */
 	message: string;
+
+	/** OpenCode skills advertised for this session */
+	skills?: SlashCommand[];
 
 	/** Attached images */
 	images?: ImagePromptContent[];
@@ -454,9 +458,12 @@ export async function preparePrompt(
 ): Promise<PreparePromptResult> {
 	const mentionedNotes = extractMentionedNotes(input.message, mentionService);
 
-	return input.supportsEmbeddedContext
+	const prepared = await (input.supportsEmbeddedContext
 		? preparePromptWithEmbeddedContext(input, vaultAccess, mentionedNotes)
-		: preparePromptWithTextContext(input, vaultAccess, mentionedNotes);
+		: preparePromptWithTextContext(input, vaultAccess, mentionedNotes));
+	const prefix = skillPrefix(input.message, input.skills ?? []);
+	if (prefix) prepared.agentContent.unshift({ type: "text", text: prefix });
+	return prepared;
 }
 
 /**

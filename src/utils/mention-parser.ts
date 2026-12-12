@@ -82,17 +82,20 @@ export function detectMention(
 	return mentionContext;
 }
 
-// Replace mention in text with the selected note
+// Replace only the query at the cursor, preserving the rest of the prompt.
 export function replaceMention(
 	text: string,
 	mentionContext: MentionContext,
-	noteTitle: string,
+	name: string,
+	kind: "note" | "skill" = "note",
 ): { newText: string; newCursorPos: number } {
 	const before = text.slice(0, mentionContext.start);
 	const after = text.slice(mentionContext.end);
 
-	// Always use @[[filename]] format
-	const replacement = ` @[[${noteTitle}]] `;
+	const replacement =
+		kind === "skill"
+			? `@${name}${/^\s/.test(after) ? "" : " "}`
+			: ` @[[${name}]] `;
 
 	const newText = before + replacement + after;
 	const newCursorPos = mentionContext.start + replacement.length;

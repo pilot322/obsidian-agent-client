@@ -64,3 +64,14 @@ If you previously set up OpenCode as a custom agent with the id `opencode` (as t
 3. Try sending a message to verify the connection
 
 Having issues? See [Troubleshooting](/help/troubleshooting).
+
+## Mention skills (fork)
+
+With OpenCode 2.x, type `@` and part of a skill ID anywhere in a normal
+message. Choose a **Skill** with Tab, Enter, or a click. You can also type the
+full ID, for example `Explain the selected lines @kiss`. Use `@[[` to search
+only notes.
+
+The first skill is attached with OpenCode's native `/skill-id` syntax. For
+additional skills in the same message, the plugin asks the agent to load them
+with its skill tool. Existing `/` commands take priority.

@@ -10,7 +10,6 @@ import type { TFile } from "obsidian";
 
 import type AgentClientPlugin from "../plugin";
 import type { IChatViewHost } from "./view-host";
-import type { NoteMetadata } from "../services/vault-service";
 import type {
 	SlashCommand,
 	SessionModeState,
@@ -22,7 +21,10 @@ import type {
 	AttachedFile,
 	ChatMessage,
 } from "../types/chat";
-import type { UseSuggestionsReturn } from "../hooks/useSuggestions";
+import type {
+	MentionSuggestion,
+	UseSuggestionsReturn,
+} from "../hooks/useSuggestions";
 import { SuggestionPopup } from "./SuggestionPopup";
 import { ErrorBanner } from "./ErrorBanner";
 import { PermissionDialog } from "./PermissionDialog";
@@ -782,9 +784,12 @@ export function InputArea({
 	 * Handle mention selection from dropdown.
 	 */
 	const selectMention = useCallback(
-		(suggestion: NoteMetadata) => {
-			const newText = mentions.selectSuggestion(inputValue, suggestion);
-			setTextAndFocus(newText);
+		(suggestion: MentionSuggestion) => {
+			const { newText, newCursorPos } = mentions.selectSuggestion(
+				inputValue,
+				suggestion,
+			);
+			setTextAndFocus(newText, newCursorPos);
 		},
 		[mentions, inputValue, setTextAndFocus],
 	);
@@ -1088,7 +1093,7 @@ export function InputArea({
 	}, [restoredMessage, onRestoredMessageConsumed, inputValue, onInputChange]);
 
 	// Placeholder text
-	const placeholder = `Message ${agentLabel} - @ to mention notes${availableCommands.length > 0 ? ", / for commands" : ""}`;
+	const placeholder = `Message ${agentLabel} - @ to mention notes${mentions.hasSkills ? " or skills" : ""}${availableCommands.length > 0 ? ", / for commands" : ""}`;
 
 	return (
 		<div className="agent-client-chat-input-container">

@@ -1,7 +1,6 @@
 import * as React from "react";
 const { useRef, useEffect } = React;
-import type { NoteMetadata } from "../services/vault-service";
-import type { SlashCommand } from "../types/session";
+import type { MentionSuggestion } from "../hooks/useSuggestions";
 
 /**
  * Dropdown type for suggestion display.
@@ -18,14 +17,13 @@ interface SuggestionPopupProps {
 	/** Type of dropdown to display */
 	type: DropdownType;
 
-	/** Items to display (NoteMetadata for mentions, SlashCommand for commands) */
-	items: NoteMetadata[] | SlashCommand[];
+	items: MentionSuggestion[];
 
 	/** Currently selected item index */
 	selectedIndex: number;
 
 	/** Callback when an item is selected */
-	onSelect: (item: NoteMetadata | SlashCommand) => void;
+	onSelect: (item: MentionSuggestion) => void;
 
 	/** Callback to close the dropdown */
 	onClose: () => void;
@@ -83,12 +81,12 @@ export function SuggestionPopup({
 	/**
 	 * Render a single dropdown item based on type.
 	 */
-	const renderItem = (item: NoteMetadata | SlashCommand, index: number) => {
+	const renderItem = (item: MentionSuggestion, index: number) => {
 		const isSelected = index === selectedIndex;
 		const hasBorder = index < items.length - 1;
 
-		if (type === "mention") {
-			const note = item as NoteMetadata;
+		if ("path" in item) {
+			const note = item;
 			return (
 				<div
 					key={`mention-${index}`}
@@ -107,8 +105,7 @@ export function SuggestionPopup({
 				</div>
 			);
 		} else {
-			// type === "slash-command"
-			const command = item as SlashCommand;
+			const command = item;
 			return (
 				<div
 					key={`command-${index}`}
@@ -119,7 +116,9 @@ export function SuggestionPopup({
 					}}
 				>
 					<div className="agent-client-mention-dropdown-item-name">
-						/{command.name}
+						{type === "mention"
+							? `@${command.name} · Skill`
+							: `/${command.name}`}
 					</div>
 					<div className="agent-client-mention-dropdown-item-path">
 						{command.description}
