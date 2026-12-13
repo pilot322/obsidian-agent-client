@@ -40,7 +40,7 @@ This plugin focuses on **ACP client implementation** + **features that make ACP 
 
 ### Prerequisites
 
-- Node.js 18.x or later
+- Node.js 22.x (matches CI; Vitest and the DOM tests require Node.js 20 or newer)
 - npm
 
 ### Setup Steps

@@ -13,10 +13,12 @@ import {
 	prepareFuzzySearch,
 	type EventRef,
 	type EditorSelection,
+	type MarkdownViewModeType,
 } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { Compartment, StateEffect } from "@codemirror/state";
 import { getLogger, Logger } from "../utils/logger";
+import { getReadingSelection } from "./reading-selection";
 import {
 	getNoteWikiLinks,
 	type IWikilinkResolver,
@@ -64,7 +66,7 @@ export interface NoteMetadata {
 	/** Optional aliases from frontmatter */
 	aliases?: string[];
 
-	/** Optional text selection range in the editor */
+	/** Source positions in the editor, or inclusive lines in Reading View. */
 	selection?: {
 		from: EditorPosition;
 		to: EditorPosition;
@@ -147,9 +149,10 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 	private currentSelection: {
 		filePath: string;
 		selection: { from: EditorPosition; to: EditorPosition };
+		mode: MarkdownViewModeType;
 	} | null = null;
 	private selectionListeners = new Set<() => void>();
-	private activeLeafRef: EventRef | null = null;
+	private selectionRefs: EventRef[] = [];
 	private detachEditorListenerFn: (() => void) | null = null;
 	private selectionCompartment: Compartment | null = null;
 	private lastSelectionKey = "";
@@ -160,9 +163,16 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 		this.rebuildIndex();
 		this.registerVaultEvents();
 
-		// Selection tracking init
-		this.currentSelection = null;
-		this.selectionListeners = new Set();
+		// When opening a new chat, Obsidian clears the DOM selection between
+		// ChatView.onOpen (service creation) and the panel's first subscription.
+		const view = plugin.app.workspace.getActiveViewOfType(MarkdownView);
+		if (view?.file && view.getMode() === "preview") {
+			this.handleSelectionChange(
+				view.file.path,
+				getReadingSelection(view.previewMode),
+				"preview",
+			);
+		}
 	}
 
 	// ========================================================================
@@ -187,6 +197,17 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 		);
 		this.vaultEventRefs.push(
 			this.plugin.app.vault.on("delete", () => this.rebuildIndex()),
+		);
+		this.vaultEventRefs.push(
+			this.plugin.app.vault.on("modify", (file) => {
+				// A retained DOM range can't track changes to the Markdown.
+				if (
+					this.currentSelection?.mode === "preview" &&
+					this.currentSelection.filePath === file.path
+				) {
+					this.handleSelectionChange(file.path, null);
+				}
+			}),
 		);
 		this.vaultEventRefs.push(
 			this.plugin.app.vault.on("rename", (file) => {
@@ -345,7 +366,7 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 	// ========================================================================
 
 	/**
-	 * Subscribe to selection changes for the active markdown editor.
+	 * Subscribe to selection changes for the active markdown view.
 	 *
 	 * The adapter will monitor the currently active MarkdownView and
 	 * keep track of its selection, notifying subscribers whenever the
@@ -364,34 +385,44 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 	}
 
 	private ensureSelectionTracking(): void {
-		if (this.activeLeafRef) {
+		if (this.selectionRefs.length) {
 			return;
 		}
 
-		const activeView =
-			this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
-		this.attachToView(activeView ?? null);
-
-		this.activeLeafRef = this.plugin.app.workspace.on(
-			"active-leaf-change",
-			(leaf) => {
-				const nextView =
-					leaf?.view instanceof MarkdownView
-						? leaf.view
-						: this.plugin.app.workspace.getActiveViewOfType(
-								MarkdownView,
-							);
-				this.attachToView(nextView ?? null);
-			},
+		// Changing mode or opening another file can reuse the same leaf.
+		const { workspace } = this.plugin.app;
+		let attached: MarkdownView | null | undefined;
+		let path: string | undefined;
+		let mode: MarkdownViewModeType | undefined;
+		const refresh = () => {
+			const view = workspace.getActiveViewOfType(MarkdownView);
+			if (
+				view === attached &&
+				path === view?.file?.path &&
+				mode === view?.getMode()
+			) {
+				return;
+			}
+			attached = view;
+			path = view?.file?.path;
+			mode = view?.getMode();
+			this.attachToView(view);
+		};
+		this.selectionRefs.push(
+			workspace.on("active-leaf-change", refresh),
+			workspace.on("file-open", refresh),
+			workspace.on("layout-change", refresh),
 		);
+		refresh();
 	}
 
 	private teardownSelectionTracking(): void {
 		this.detachEditorListener();
-		if (this.activeLeafRef) {
-			this.plugin.app.workspace.offref(this.activeLeafRef);
-			this.activeLeafRef = null;
+		for (const ref of this.selectionRefs) {
+			this.plugin.app.workspace.offref(ref);
 		}
+		this.selectionRefs = [];
+		this.currentSelection = null;
 		this.lastSelectionKey = "";
 	}
 
@@ -417,14 +448,47 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 			return;
 		}
 
-		const { editor, file } = view;
-		const filePath = file.path;
-
-		if (!this.lastSelectionKey.startsWith(`${filePath}:`)) {
-			this.handleSelectionChange(filePath, null);
+		const filePath = view.file.path;
+		this.handleSelectionChange(filePath, null);
+		if (view.getMode() === "preview") {
+			const preview = view.previewMode;
+			const root = preview.containerEl;
+			const doc = root.ownerDocument;
+			const onSelectionChange = () => {
+				if (
+					view.getMode() !== "preview" ||
+					view.file?.path !== filePath
+				) {
+					return;
+				}
+				const selection = doc.getSelection();
+				// A chat textarea (including floating chat) takes over the
+				// document selection. Keep the last note range on focus transfer.
+				if (
+					!root.contains(selection?.anchorNode ?? null) &&
+					!root.contains(selection?.focusNode ?? null) &&
+					!root.contains(doc.activeElement)
+				) {
+					return;
+				}
+				this.handleSelectionChange(
+					filePath,
+					getReadingSelection(preview),
+					"preview",
+				);
+			};
+			doc.addEventListener("selectionchange", onSelectionChange);
+			this.detachEditorListenerFn = () =>
+				doc.removeEventListener("selectionchange", onSelectionChange);
+			onSelectionChange();
+			return;
 		}
 
+		const { editor } = view;
 		const emitSelection = () => {
+			if (view.getMode() !== "source" || view.file?.path !== filePath) {
+				return;
+			}
 			if (editor.somethingSelected()) {
 				const selections = editor.listSelections();
 				if (selections.length > 0) {
@@ -508,14 +572,13 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 	}
 
 	private handleSelectionChange(
-		filePath: string | null,
+		filePath: string,
 		selection: { from: EditorPosition; to: EditorPosition } | null,
+		mode: MarkdownViewModeType = "source",
 	): void {
-		const selectionKey = filePath
-			? selection
-				? `${filePath}:${selection.from.line}:${selection.from.ch}-${selection.to.line}:${selection.to.ch}`
-				: `${filePath}:none`
-			: "none";
+		const selectionKey = selection
+			? `${filePath}:${selection.from.line}:${selection.from.ch}-${selection.to.line}:${selection.to.ch}`
+			: `${filePath}:none`;
 
 		if (selectionKey === this.lastSelectionKey) {
 			return;
@@ -523,17 +586,9 @@ export class VaultService implements IVaultAccess, IWikilinkResolver {
 
 		this.lastSelectionKey = selectionKey;
 
-		if (filePath && selection) {
-			this.currentSelection = {
-				filePath,
-				selection,
-			};
-		} else if (
-			this.currentSelection &&
-			(filePath === null || this.currentSelection.filePath === filePath)
-		) {
-			this.currentSelection = null;
-		}
+		this.currentSelection = selection
+			? { filePath, selection, mode }
+			: null;
 
 		this.notifySelectionListeners();
 	}

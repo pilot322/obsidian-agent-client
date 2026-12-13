@@ -21,6 +21,9 @@ export const Platform = {
 	isDesktopApp: true,
 };
 
+// Identity for workspace.getActiveViewOfType and instanceof checks.
+export class MarkdownView {}
+
 /**
  * Minimal `TFile` stand-in for tests that resolve wikilinks or classify
  * dragged files. Only the fields those read (`path`, `basename`, `extension`)
